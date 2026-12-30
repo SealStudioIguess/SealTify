@@ -27,7 +27,7 @@
   [dock, pl].forEach(r => r.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.a !== 'lib') B.classList.remove('v-drawer');
-    act[b.dataset.a]();
+    act[b.dataset.a]?.();
   }));
   H.listen?.(() => B.classList.remove('v-drawer'));
   const q = s => pl.querySelector(s), seek = q('#v-seek input'), vol = q('#v-vol'), T = pl.querySelectorAll('#v-seek i');
@@ -100,7 +100,7 @@
   pl.querySelector('#v-meta').appendChild(eq);
   const L = document.createElement('div');
   L.id = 'v-lyrics';
-  L.innerHTML = '<div id="v-ver">Void 1.1</div><button id="v-lyclose" aria-label="Close lyrics">✕</button><div id="v-lines"></div>';
+  L.innerHTML = '<button id="v-lyclose" aria-label="Close lyrics">✕</button><div id="v-lines"></div>';
   B.appendChild(L);
   const box = L.querySelector('#v-lines');
   let uri = null, lines = [], synced = false, cur = -1, req = 0, userScroll = 0, failed = false;
@@ -256,4 +256,206 @@
     const u = S.Player.data?.item?.uri;
     if (u !== last) { last = u; replay(pl, 'artpop'); setTimeout(() => pl.classList.remove('artpop'), 900); }
   }, 250);
+})();
+
+
+/* ===== QOL: settings, shortcuts, toasts, accent colours ===== */
+(function voidQol() {
+  const S = window.Spicetify, B = document.body, pl = document.getElementById('v-player'), dock = document.getElementById('v-dock');
+  if (!S?.Player || !pl || !dock) return setTimeout(voidQol, 300);
+  if (document.getElementById('v-set')) return;
+  const P = S.Player, $ = id => document.getElementById(id);
+  const DEF = { accent: '#8b5cf6', rainbow: false, particles: true, aurora: true, perf: false, anim: true, toasts: true, remain: false, size: 100 };
+  let cfg = { ...DEF };
+  try { cfg = { ...DEF, ...JSON.parse(localStorage.getItem('void-cfg') || '{}') }; } catch {}
+  const save = () => { try { localStorage.setItem('void-cfg', JSON.stringify(cfg)); } catch {} };
+
+  /* ---- colour ---- */
+  const hex2rgb = h => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+  const hsl2rgb = (h, s, l) => { const a = s * Math.min(l, 1 - l), f = n => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return [f(0), f(8), f(4)].map(x => Math.round(x * 255)); };
+  const root = document.documentElement.style;
+  const paint = ([r, g, b]) => {
+    const lift = c => Math.round(c + (255 - c) * .3);
+    root.setProperty('--spice-button', `rgb(${r},${g},${b})`);
+    root.setProperty('--spice-button-active', `rgb(${lift(r)},${lift(g)},${lift(b)})`);
+    root.setProperty('--spice-rgb-button', `${r},${g},${b}`);
+    root.setProperty('--spice-selected-row', `rgb(${lift(r)},${lift(g)},${lift(b)})`);
+  };
+  let hue = 270, rt = null;
+  const applyColour = () => {
+    clearInterval(rt);
+    if (cfg.rainbow) rt = setInterval(() => { hue = (hue + 1.2) % 360; paint(hsl2rgb(hue, .85, .62)); }, 60);
+    else paint(hex2rgb(cfg.accent));
+  };
+  const applyFlags = () => {
+    B.classList.toggle('v-noparticles', !cfg.particles);
+    B.classList.toggle('v-noaurora', !cfg.aurora);
+    B.classList.toggle('v-perf', cfg.perf);
+    B.classList.toggle('v-noanim', !cfg.anim);
+    B.classList.toggle('v-notoast', !cfg.toasts);
+    root.setProperty('--v-ly-size', cfg.size / 100);
+  };
+
+  /* ---- toast ---- */
+  const toast = document.createElement('div'); toast.id = 'v-toast'; B.appendChild(toast);
+  let tt; const say = t => { if (!cfg.toasts) return; toast.textContent = t; toast.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => toast.classList.remove('show'), 1100); };
+
+  /* ---- actions ---- */
+  const vol = $('v-vol'); let prevVol = .5;
+  const setVol = v => { v = Math.max(0, Math.min(1, v)); P.setVolume(v); vol.value = v * 100; vol.dispatchEvent(new Event('input')); return v; };
+  const nudgeVol = d => say('Volume ' + Math.round(setVol((P.getVolume() || 0) + d) * 100) + '%');
+  const mute = () => { const v = P.getVolume() || 0; if (v > 0) { prevVol = v; setVol(0); say('Muted'); } else { setVol(prevVol || .5); say('Unmuted'); } };
+  const skip = ms => { P.seek(Math.max(0, Math.min(P.getDuration() - 500, P.getProgress() + ms))); say((ms > 0 ? '+' : '−') + Math.abs(ms / 1000) + 's'); };
+  const heart = () => { try { P.toggleHeart(); say(P.getHeart() ? 'Liked ♥' : 'Removed from Liked'); } catch { say('Could not like this'); } };
+  const lyBtn = $('v-lybtn');
+  const KEYS = {
+    ' ': () => { P.togglePlay(); say(P.isPlaying() ? 'Playing' : 'Paused'); },
+    ArrowRight: () => skip(5000), ArrowLeft: () => skip(-5000),
+    ArrowUp: () => nudgeVol(.05), ArrowDown: () => nudgeVol(-.05),
+    m: mute, l: () => lyBtn?.click(), h: heart,
+    s: () => { P.toggleShuffle(); say('Shuffle ' + (P.getShuffle() ? 'on' : 'off')); },
+    r: () => { P.toggleRepeat(); say(['Repeat off', 'Repeat all', 'Repeat one'][P.getRepeat()] || 'Repeat'); },
+    n: () => P.next(), p: () => P.back(),
+    '?': () => panel.classList.toggle('open'),
+  };
+  document.addEventListener('keydown', e => {
+    if (!B.classList.contains('v-on') || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target, tag = t?.tagName;
+    if (tag === 'INPUT' && t.type !== 'range' || tag === 'TEXTAREA' || tag === 'SELECT' || t?.isContentEditable) return;
+    if (tag === 'BUTTON' && (e.key === ' ' || e.key === 'Enter')) return;
+    if (tag === 'INPUT' && t.type === 'range' && e.key.startsWith('Arrow')) return;
+    const f = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+    if (f) { e.preventDefault(); f(); }
+  });
+  vol.addEventListener('wheel', e => { e.preventDefault(); nudgeVol(e.deltaY < 0 ? .03 : -.03); }, { passive: false });
+
+  /* ---- heart + mute buttons in the player ---- */
+  const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+  const hb = document.createElement('button'); hb.id = 'v-like'; hb.title = 'Like (H)'; hb.setAttribute('aria-label', 'Like');
+  hb.innerHTML = svg('M12 20S4 15 4 9a4 4 0 018-1 4 4 0 018 1c0 6-8 11-8 11z');
+  $('v-meta').after(hb); hb.onclick = heart;
+  const mb = document.createElement('button'); mb.id = 'v-mute'; mb.title = 'Mute (M)'; mb.setAttribute('aria-label', 'Mute');
+  mb.innerHTML = svg('M4 9v6h4l5 4V5L8 9zM17 9a4 4 0 010 6'); vol.before(mb); mb.onclick = mute;
+
+  /* ---- remaining time ---- */
+  const times = pl.querySelectorAll('#v-seek i');
+  times[1].title = 'Click: show time left'; times[1].style.cursor = 'pointer';
+  times[1].onclick = () => { cfg.remain = !cfg.remain; save(); };
+
+  /* ---- settings panel ---- */
+  const panel = document.createElement('div'); panel.id = 'v-set';
+  const SW = ['#8b5cf6', '#3b82f6', '#06b6d4', '#22c55e', '#eab308', '#f97316', '#ef4444', '#ec4899'];
+  const ROWS = [['particles', 'Floating particles'], ['aurora', 'Lyrics background glow'], ['anim', 'Animations'], ['perf', 'Performance mode (no blur)'], ['toasts', 'Pop-up messages'], ['remain', 'Show time left']];
+  panel.innerHTML = `<h3>Settings</h3>
+    <div class="v-sec">Accent colour</div>
+    <div id="v-sw">${SW.map(c => `<button data-c="${c}" style="--c:${c}" aria-label="${c}"></button>`).join('')}<label title="Custom colour"><input type="color" id="v-cust">+</label></div>
+    <label class="v-row"><span>🌈 Rainbow mode</span><input type="checkbox" data-k="rainbow"></label>
+    <div class="v-sec">Options</div>
+    ${ROWS.map(([k, t]) => `<label class="v-row"><span>${t}</span><input type="checkbox" data-k="${k}"></label>`).join('')}
+    <div class="v-sec">Lyrics size</div><input type="range" id="v-size" min="70" max="140" step="5" aria-label="Lyrics size">
+    <div class="v-sec">Shortcuts</div>
+    <div id="v-keys"><b>Space</b> play/pause <b>← →</b> seek 5s <b>↑ ↓</b> volume <b>M</b> mute <b>L</b> lyrics <b>H</b> like <b>S</b> shuffle <b>R</b> repeat <b>N</b>/<b>P</b> next/back <b>?</b> this panel</div>
+    <button id="v-reset">Reset to default</button>`;
+  B.appendChild(panel);
+  const sync = () => {
+    panel.querySelectorAll('input[data-k]').forEach(i => i.checked = !!cfg[i.dataset.k]);
+    panel.querySelectorAll('#v-sw button').forEach(b => b.classList.toggle('on', !cfg.rainbow && b.dataset.c === cfg.accent));
+    $('v-size').value = cfg.size; $('v-cust').value = cfg.accent;
+    pl.classList.toggle('remain', cfg.remain);
+  };
+  const apply = () => { applyFlags(); applyColour(); sync(); save(); };
+  panel.addEventListener('change', e => { const k = e.target.dataset?.k; if (k) { cfg[k] = e.target.checked; apply(); } });
+  panel.addEventListener('click', e => {
+    const c = e.target.closest('#v-sw button'); if (c) { cfg.accent = c.dataset.c; cfg.rainbow = false; apply(); }
+    if (e.target.id === 'v-reset') { cfg = { ...DEF }; apply(); say('Settings reset'); }
+  });
+  $('v-cust').oninput = e => { cfg.accent = e.target.value; cfg.rainbow = false; apply(); };
+  $('v-size').oninput = e => { cfg.size = +e.target.value; apply(); };
+  const gear = document.createElement('button'); gear.id = 'v-gear'; gear.title = 'Settings (?)'; gear.setAttribute('aria-label', 'Settings');
+  gear.innerHTML = svg('M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1-1-3-2 .5-1.5-1.5.5-2-3-1-1 2h-2l-1-2-3 1 .5 2L6 8.5 4 8l-1 3 2 1v0l-2 1 1 3 2-.5L7.5 17l-.5 2 3 1 1-2h2l1 2 3-1-.5-2 1.5-1.5 2 .5 1-3z');
+  gear.onclick = e => { e.stopPropagation(); panel.classList.toggle('open'); };
+  dock.appendChild(gear);
+  document.addEventListener('pointerdown', e => { if (panel.classList.contains('open') && !e.target.closest('#v-set, #v-gear')) panel.classList.remove('open'); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') panel.classList.remove('open'); });
+
+  /* ---- live state: like heart, time left ---- */
+  setInterval(() => {
+    let liked = false; try { liked = !!P.getHeart(); } catch {}
+    hb.classList.toggle('lit', liked);
+    mb.classList.toggle('lit', (P.getVolume() || 0) === 0);
+    if (cfg.remain) times[1].textContent = '-' + (() => { const s = Math.max(0, Math.floor(((P.getDuration() || 0) - (P.getProgress() || 0)) / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); })();
+  }, 250);
+  apply();
+})();
+
+/* ===== seals ===== */
+(function sealSpawner() {
+  const S = window.Spicetify, B = document.body, dock = document.getElementById('v-dock'), gear = document.getElementById('v-gear');
+  if (!S?.Player || !dock || !gear) return setTimeout(sealSpawner, 300);
+  if (document.getElementById('v-sealbtn')) return;
+  const P = S.Player;
+  const SEAL = `<svg viewBox="0 0 110 72" aria-hidden="true">
+    <ellipse class="sl-b" cx="13" cy="49" rx="11" ry="5" transform="rotate(-28 13 49)"/><ellipse class="sl-b" cx="13" cy="59" rx="11" ry="5" transform="rotate(28 13 59)"/>
+    <ellipse class="sl-b" cx="52" cy="48" rx="42" ry="20"/><circle class="sl-b" cx="84" cy="32" r="17"/>
+    <ellipse class="sl-w" cx="50" cy="58" rx="30" ry="9"/><ellipse class="sl-w" cx="94" cy="38" rx="9.5" ry="7"/>
+    <ellipse class="sl-b sl-fl" cx="68" cy="60" rx="12" ry="5" transform="rotate(32 68 60)"/>
+    <circle cx="79" cy="37" r="3.2" fill="#ff9fb5" opacity=".55"/>
+    <ellipse cx="101" cy="34" rx="3.2" ry="2.5" fill="#17171f"/><circle cx="86" cy="27" r="3.3" fill="#14141a"/><circle cx="87.2" cy="25.8" r="1.1" fill="#fff"/>
+    <path d="M95 39l13-4M95 41l13 3M94 37l12-8" stroke="#fff" stroke-opacity=".75" stroke-width="1" stroke-linecap="round" fill="none"/></svg>`;
+  const PAL = [['#8fa3b8', '#d3dce6'], ['#b59a7a', '#ead9c1'], ['#5f6b7d', '#a3afbf'], ['#f1f3f8', '#ffffff'], ['#7d8fa0', '#c6d0dc'],
+    ['var(--spice-button)', 'var(--spice-button-active)']];
+  const WORDS = ['arf!', 'arf arf!', 'orp!', 'hi!', 'fish?', 'vibes', 'awoo', 'snacc', 'clap clap'];
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const seals = []; let raf = 0, last = 0, clock = 0;
+  const btn = document.createElement('button'); btn.id = 'v-sealbtn';
+  btn.title = 'Spawn a seal (Z) · Shift+click for 8 · right-click to send them home'; btn.setAttribute('aria-label', 'Spawn a seal');
+  btn.innerHTML = SEAL; dock.insertBefore(btn, gear);
+
+  function kill(o) { o.el.classList.add('bye'); o.dead = true; setTimeout(() => o.el.remove(), 600); }
+  function spawn() {
+    while (seals.filter(o => !o.dead).length >= 30) kill(seals.find(o => !o.dead));
+    const sz = rnd(58, 110), c = PAL[Math.random() < .12 ? 5 : Math.floor(Math.random() * 5)];
+    const el = document.createElement('div'); el.className = 'v-seal';
+    el.style.cssText = `width:${sz}px;--s:${c[0]};--w:${c[1]}`;
+    el.innerHTML = `<div class="flip">${SEAL}</div>`;
+    const o = { el, sz, h: sz * .655, x: rnd(30, innerWidth - sz - 30), y: -sz - rnd(0, 260), vx: (Math.random() < .5 ? -1 : 1) * rnd(22, 60), vy: 0, hop: rnd(1, 5), ph: rnd(0, 6.3), ground: false, dead: false };
+    el.onclick = e => { e.stopPropagation(); bark(o); };
+    el.oncontextmenu = e => { e.preventDefault(); kill(o); };
+    document.body.appendChild(el); seals.push(o); if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); }
+  }
+  function bark(o) {
+    o.vy = -rnd(420, 620); o.ground = false; o.el.classList.remove('bark'); void o.el.offsetWidth; o.el.classList.add('bark');
+    const t = document.createElement('div'); t.className = 'v-say'; t.textContent = WORDS[Math.floor(Math.random() * WORDS.length)];
+    o.el.appendChild(t); setTimeout(() => t.remove(), 1100);
+  }
+  function tick(now) {
+    const dt = Math.min(.05, (now - last) / 1000); last = now; clock += dt;
+    const playing = !!P.isPlaying(), floorY = innerHeight - 96;
+    for (const o of seals) {
+      if (o.dead) continue;
+      const fl = floorY - o.h;
+      if (!o.ground) {
+        o.vy += 1900 * dt; o.y += o.vy * dt;
+        if (o.y >= fl) { o.y = fl; if (o.vy > 260) { o.vy *= -.32; o.el.classList.remove('land'); void o.el.offsetWidth; o.el.classList.add('land'); } else { o.vy = 0; o.ground = true; } }
+      } else {
+        o.x += o.vx * dt;
+        if (o.x < 8) { o.x = 8; o.vx = Math.abs(o.vx); } else if (o.x > innerWidth - o.sz - 8) { o.x = innerWidth - o.sz - 8; o.vx = -Math.abs(o.vx); }
+        o.hop -= dt; if (o.hop < 0) { o.hop = rnd(1.5, 5); if (Math.random() < .3) o.vx = -o.vx; o.vy = -rnd(260, 420); o.ground = false; }
+      }
+      const bob = o.ground && playing ? -Math.abs(Math.sin(clock * 7 + o.ph)) * 7 : 0;
+      o.el.style.transform = `translate(${o.x}px,${o.y + bob}px)`;
+      o.el.firstChild.style.transform = o.vx < 0 ? 'scaleX(-1)' : '';
+      o.el.classList.toggle('walk', o.ground);
+    }
+    for (let i = seals.length - 1; i >= 0; i--) if (seals[i].dead && !seals[i].el.isConnected) seals.splice(i, 1);
+    raf = seals.length ? requestAnimationFrame(tick) : 0;
+  }
+  const burst = n => { for (let i = 0; i < n; i++) setTimeout(spawn, i * 110); };
+  btn.onclick = e => { e.stopPropagation(); burst(e.shiftKey ? 8 : 1); btn.classList.remove('pop'); void btn.offsetWidth; btn.classList.add('pop'); };
+  btn.oncontextmenu = e => { e.preventDefault(); seals.forEach(o => !o.dead && kill(o)); };
+  document.addEventListener('keydown', e => {
+    if (!B.classList.contains('v-on') || e.ctrlKey || e.metaKey || e.altKey || e.key.toLowerCase() !== 'z') return;
+    const t = e.target; if (t?.tagName === 'TEXTAREA' || t?.tagName === 'SELECT' || t?.isContentEditable || (t?.tagName === 'INPUT' && t.type !== 'range')) return;
+    burst(e.shiftKey ? 8 : 1);
+  });
 })();
